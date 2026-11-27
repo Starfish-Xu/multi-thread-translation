@@ -1,0 +1,4 @@
+interface:
+  display_name: "多线程翻译"
+  short_description: "逐段并行翻译长篇 PDF，保留图表公式并交付可编辑中文文档"
+  default_prompt: "用 $multi-thread-translation:multi-thread-translation 完整翻译这个 PDF，并交付可编辑 DOCX、HTML 和核验报告。"

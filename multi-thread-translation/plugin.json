@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "multi-thread-translation",
+  "version": "1.0.1",
+  "license": "AGPL-3.0-only",
+  "description": "Translate long PDFs with parallel Agents, resumable work packages, source alignment and editable DOCX output.",
+  "keywords": [
+    "translation",
+    "pdf",
+    "docx",
+    "parallel"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "多线程翻译",
+        "shortDescription": "分段并行翻译长篇 PDF，逐段核验并交付可编辑 DOCX",
+        "longDescription": "分析 PDF 的图表和阅读顺序，用多个 Agent 翻译和审校，支持断点续跑、术语和原文对齐。",
+        "category": "Productivity"
+      }
+    }
+  }
+}

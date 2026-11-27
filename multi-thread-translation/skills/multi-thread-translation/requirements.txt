@@ -1,0 +1,5 @@
+PyMuPDF>=1.26.7,<3
+Pillow>=11.3,<14
+beautifulsoup4>=4.13,<5
+lxml>=6,<7
+python-docx>=1.2,<2

@@ -1,0 +1,33 @@
+[pdf]
+dpi = 168
+tables = "auto"
+ocr = "auto"
+ocr_language = "eng"
+ocr_dpi = 240
+tessdata = ""
+translate_image_labels = true
+
+[translation]
+target_language = "简体中文"
+domain = "general"
+mode = "enhanced"
+target_tokens = 6000
+hard_tokens = 8000
+
+[agent]
+adapter = "native"
+model = ""
+min_concurrency = 2
+default_concurrency = 10
+max_concurrency = 16
+global_concurrency = 16
+platform_cap = 0
+attempts = 3
+timeout_seconds = 600
+lease_seconds = 900
+review_rounds = 3
+adaptive = true
+
+[output]
+cjk_font = "Microsoft YaHei"
+title = ""

@@ -1,0 +1,11 @@
+{
+  "name": "multi-thread-translation",
+  "version": "1.0.1",
+  "description": "多线程翻译长篇 PDF 并生成可编辑 DOCX。",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "多线程翻译",
+    "shortDescription": "并行翻译长篇 PDF 并交付可编辑 DOCX",
+    "category": "Productivity"
+  }
+}
