@@ -44,6 +44,10 @@ uv run --python 3.12 --with-requirements "$mttSkill/requirements.txt" python "$m
 
 PDF 解析、拆包和 Word 组装在本机完成。翻译和审校会把任务需要的原文及图片交给所用的 Agent 和模型服务。原文件副本、任务和译文保存在工作目录。
 
+## v1.1 的排版改进
+
+PDF 段落优先保留列表编号、粗斜体、来源链接与行内公式。能从源 PDF 标签核准的常见公式生成可编辑 Word 公式，其他可定位的公式保留原图。分析报告给出需要核对的源页和坐标。已有项目可以直接重新编译 Word。新建或重新解析项目时可在配置中用 `[pdf]` 的 `layout = "legacy"` 切换到原来的版面抽取。 [本版验收记录](docs/verification.md)
+
 ## v1.0.1 实测到哪一步
 
 | 验证项目 | 结果 |

@@ -9,16 +9,18 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pymupdf as fitz
 from lxml import etree as ET
 
 from .common import SKILL, TranslationError, copy_verified, digest, file_hash, json_text, relative, within, write
+from .layout import LABEL, URL_LABEL, bold, italic, paragraphs, tagged_formulas
 
 CAPTION = re.compile(r"^\s*(figure|fig\.|table|plate)\s*(?:[A-Z]\.)?\d", re.I)
 HEADING = re.compile(r"^\s*(chapter\s+\d+|appendix\s+[A-Z]\b|\d+\.\d+(?:\.\d+)*\s+\D|example\s+\d+|exercises\b|answers\b|index\b|glossary\b|contents\b)", re.I)
 MATH_LINE = re.compile(r"^(?:[A-Za-zΑ-ω][a-zA-Zα-ω0-9₀-₉]*\s*)?(?:[=≈≤≥≠∝∫∑√±→⇌].*|[A-Za-zΑ-ω0-9() ×·*/^⁻²³]+\s*(?:=|→|⇌)\s*[^.!?,;:]{1,140})$")
-PARSE_VERSION = "p4"
+PARSE_VERSION = "p5"
 
 
 def resolve_tessdata(workspace: Path, options: dict) -> Path | None:
@@ -96,9 +98,15 @@ def inside(subject: fitz.Rect, area: fitz.Rect, ratio: float = 0.78) -> bool:
     return bool(denominator and (subject & area).get_area() / denominator >= ratio)
 
 
-def text_blocks(page: fitz.Page, textpage: fitz.TextPage | None = None) -> list[dict[str, Any]]:
+def text_blocks(page: fitz.Page, textpage: fitz.TextPage | None = None, *, glyphs: bool = False) -> list[dict[str, Any]]:
     flags = fitz.TEXTFLAGS_DICT & ~fitz.TEXT_PRESERVE_IMAGES
-    page_data = page.get_text("dict", flags=flags, textpage=textpage)
+    page_data = page.get_text("rawdict" if glyphs else "dict", flags=flags, textpage=textpage)
+    if glyphs:
+        for block in page_data["blocks"]:
+            if block["type"] == 0:
+                for line in block["lines"]:
+                    for span in line["spans"]:
+                        span["text"] = "".join(char["c"] for char in span["chars"])
     return [block for block in page_data["blocks"] if block["type"] == 0
             and any(span["text"].strip() for line in block["lines"] for span in line["spans"])]
 
@@ -328,20 +336,98 @@ def set_text(node: ET._Element, value: str) -> None:
         add_piece(node, line)
 
 
-def text_html(node: ET._Element, block: dict) -> None:
+
+def link_target(value: str) -> str | None:
+    if not value or any(char.isspace() or ord(char) < 32 for char in value):
+        return None
+    try:
+        url = urlsplit(value)
+        if url.scheme in {"http", "https"} and url.hostname and not url.username and not url.password:
+            return value
+    except ValueError:
+        pass
+    return None
+
+
+def format_piece(node, value: str, tags: list[tuple[str, dict]]) -> None:
+    if not value:
+        return
+    if not tags or not value.strip():
+        add_piece(node, value)
+        return
+    # Keep unrelated spacing outside the formatted range.
+    clean = value.strip()
+    start = value.index(clean)
+    add_piece(node, value[:start])
+    current = node
+    for tag, attrs in tags:
+        last = current[-1] if len(current) else None
+        if last is None or last.tail or last.tag != tag or last.attrib != attrs:
+            last = ET.SubElement(current, tag, **attrs)
+        current = last
+    add_piece(current, clean)
+    add_piece(node, value[start + len(clean):])
+
+
+def append_formula(node, equation: dict, page_number: int, image=None, *, display: bool = False) -> None:
+    attrs = {"data-ref": f"p{page_number:06d}-{equation['ref']}", "data-formula": equation["alt"]}
+    if display:
+        attrs["data-display"] = "block"
+    if equation["native"]:
+        ET.SubElement(node, "span", {"class": "source-math", **attrs}).text = equation["native"]
+    elif image is not None:
+        ET.SubElement(node, "img", {"class": "source-math-image", "alt": equation["alt"],
+                      **attrs, **image(equation)})
+    else:
+        ET.SubElement(node, "span", {"class": "formula-preview", **attrs}).text = equation["alt"]
+
+
+def text_html(node: ET._Element, block: dict, *, structured: bool = True,
+              links=(), image=None, page_number: int = 0) -> None:
+    strip_label = node.get("data-label")
     for n, line in enumerate(block["lines"]):
         if n:
             add_piece(node, " ")
-        visible_spans = [span for span in line["spans"] if span["text"]]
+        spans = line["spans"]
+        visible_spans = [span for span in spans if span["text"]]
         if not visible_spans:
             continue
         baseline = max(visible_spans, key=lambda span: (float(span["size"]), len(span["text"])))
-        for span in visible_spans:
+        match = LABEL.match("".join(span["text"] for span in spans)) if n == 0 and strip_label else None
+        remove = match.end() if match else 0
+        for span in spans:
+            if "formula" in span:
+                append_formula(node, span["formula"], page_number, image)
+                continue
+            value = span["text"]
+            if remove:
+                offset = min(len(value), remove)
+                value = value[offset:]
+                remove -= offset
             flags = span["flags"]
             offset = span["origin"][1] - baseline["origin"][1]
             smaller = span["size"] < baseline["size"] * 0.9
-            tag = "sup" if flags & 1 or smaller and offset < -1.5 else "sub" if smaller and offset > 1.5 else None
-            add_piece(node, span["text"], tag)
+            script = ("sup" if flags & fitz.TEXT_FONT_SUPERSCRIPT or smaller and offset < -1.5 else
+                      "sub" if smaller and offset > 1.5 else None)
+            tags = []
+            if structured:
+                area = fitz.Rect(span["bbox"])
+                href = next((uri for rect, uri in links if inside(area, rect, .66)), None)
+                if href is None and value.strip():
+                    link_label = value.strip()
+                    if URL_LABEL.fullmatch(link_label):
+                        href = next((uri for rect, uri in links if not (area & rect).is_empty
+                                     and uri.removeprefix("https://").removeprefix("http://").rstrip("/")
+                                     == link_label.rstrip("/")), None)
+                if href:
+                    tags.append(("a", {"href": href}))
+                if bold(span) and node.tag not in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+                    tags.append(("strong", {}))
+                if italic(span):
+                    tags.append(("em", {}))
+            if script:
+                tags.append((script, {}))
+            format_piece(node, value, tags)
 
 
 def body_size(doc: fitz.Document) -> float:
@@ -384,11 +470,12 @@ def classify_text(item: dict, size: float, page: fitz.Page) -> tuple[str, str]:
 
 
 def extract(pdf: Path, workspace: Path, config: dict, *, materialize: bool,
-            progress: Callable[[dict], None] | None = None) -> dict:
+            progress: Callable[[dict], None] | None = None, selected: set[int] | None = None) -> dict:
     options = config["pdf"]
     pages = []
     nodes = []
     figures = {}
+    inline_assets = {}
     cut_seconds = 0.0
     tessdata = resolve_tessdata(workspace, options)
     ocr_directory_ready = False
@@ -396,14 +483,19 @@ def extract(pdf: Path, workspace: Path, config: dict, *, materialize: bool,
         toc = [{"level": l, "title": t, "page": p} for l, t, p in doc.get_toc()
                if isinstance(p, int) and 1 <= p <= len(doc)]
         size = body_size(doc)
+        structured = options.get("layout", "structured") == "structured"
+        equation_index = tagged_formulas(doc) if structured else {}
         marks = {entry["page"]: entry["title"] for entry in reversed(toc) if entry["level"] == 1}
         current_chapter = "Front matter"
         for page in doc:
             page_number = page.number + 1
             current_chapter = marks.get(page_number, current_chapter)
-            blocks = text_blocks(page)
+            if selected is not None and page_number not in selected:
+                continue
+            blocks = text_blocks(page, glyphs=page.xref in equation_index)
             images = page.get_image_info(xrefs=materialize)
             drawings = page.get_drawings()
+            image_count, drawing_count = len(images), len(drawings)
             issues = []
             blockers = []
             length = sum(len(block_text(block)) for block in blocks)
@@ -433,6 +525,27 @@ def extract(pdf: Path, workspace: Path, config: dict, *, materialize: bool,
             issues.extend(uncertainty)
             if any("Unresolved" in issue or "failed" in issue or "Ambiguous" in issue for issue in uncertainty):
                 blockers.extend(uncertainty)
+            equation_bounds = []
+            canvas = page.rect * page.derotation_matrix
+            for item in equation_index.get(page.xref, ()):
+                rect = item["rect"] * page.transformation_matrix
+                if rect.is_empty or not inside(rect, canvas, .9):
+                    issues.append(f"Check tagged formula bounds at {box(rect)}")
+                    continue
+                if any(inside(rect, table["rect"]) for table in tables):
+                    blockers.append(f"Tagged formula needs review inside table at {box(rect)}")
+                    continue
+                if rect.width <= .8 * canvas.width and rect.height <= 145:
+                    equation_bounds.append(item | {"rect": rect & canvas})
+            candidate_art = [item["rect"] + (-1.5, -1.5, 1.5, 1.5) for item in equation_bounds]
+            issues.extend(f"Verify formula p{page_number:06d}-{item['ref']} at {box(item['rect'])}"
+                          for item in equation_bounds if not item["native"])
+            if candidate_art:
+                def outside_equations(rect):
+                    return not any(inside(fitz.Rect(rect), area, 0.8) for area in candidate_art)
+
+                images = [item for item in images if outside_equations(item["bbox"])]
+                drawings = [item for item in drawings if outside_equations(item["rect"])]
             art = art_regions(page, images, drawings, tables)
             if kind == "ocr":
                 for visual in art:
@@ -461,6 +574,37 @@ def extract(pdf: Path, workspace: Path, config: dict, *, materialize: bool,
                             for row in container["rows"] for cell in row
                         ):
                             blockers.append(f"Text outside assigned table cells at {box(fitz.Rect(span['bbox']))}")
+            if structured:
+                rebuilt, display = paragraphs([item["block"] for item in outside], equation_bounds, size)
+                outside = []
+                for block in rebuilt:
+                    rect = fitz.Rect(block["bbox"])
+                    font_sizes = [span["size"] for line in block["lines"] for span in line["spans"] if span["text"].strip()]
+                    representative = statistics.median(font_sizes) if font_sizes else size
+                    outside.append({"kind": "text", "rect": rect, "block": block, "text": block_text(block),
+                                    "at_bottom": rect.y0 >= page.rect.height * .83 and representative <= size * .9,
+                                    "title_barrier": representative >= size * 1.45 and rect.y0 < page.rect.height * .2})
+                outside.extend({"kind": "equation", "rect": item["rect"], "equation": item} for item in display)
+            links = []
+            if structured:
+                links = [(fitz.Rect(item["from"]), uri) for item in page.get_links()
+                         if item.get("kind") == fitz.LINK_URI and (uri := link_target(item.get("uri", "")))]
+
+            def materialize_formula(formula):
+                nonlocal cut_seconds
+                now = time.monotonic()
+                rect = formula["rect"]
+                raw, pixels = raster_clip(page, rect, max(220, options["dpi"]))
+                sha = digest(raw)
+                asset = f"assets/{sha}.png"
+                if not (workspace / asset).exists():
+                    write(workspace / asset, raw)
+                inline_assets[asset] = sha
+                cut_seconds += time.monotonic() - now
+                return {"src": asset, "data-sha256": sha, "data-width-pt": str(round(rect.width, 3)),
+                        "data-height-pt": str(round(rect.height, 3))}
+
+            image_callback = materialize_formula if materialize else None
             items, columns = reading_order(attach_captions(outside + tables + art),
                                            (page.rect * page.derotation_matrix).width)
             page_nodes = []
@@ -472,17 +616,26 @@ def extract(pdf: Path, workspace: Path, config: dict, *, materialize: bool,
                     tag, css = classify_text(item, size, page)
                     if tag == "h1" and (not toc or re.match(r"^(chapter|appendix)\b", item["text"], re.I)):
                         current_chapter = marks.get(page_number, item["text"])
+                    marker = LABEL.match(item["text"]) if structured and tag == "p" and css in {"body", "list-item"} else None
+                    if marker and item["text"][marker.end():].strip():
+                        css = "list-item"
+                        attributes["data-label"] = marker["label"]
+                        attributes["data-list-x"] = str(round(rect.x0, 1))
                     if css:
                         attributes["class"] = css
                     element = ET.Element(tag, attributes)
-                    text_html(element, item["block"])
+                    text_html(element, item["block"], structured=structured, links=links,
+                              image=image_callback, page_number=page_number)
                     if css == "unanchored-caption":
                         issues.append(f"Caption {id_} has no confident asset association")
+                elif item["kind"] == "equation":
+                    element = ET.Element("p", attributes | {"class": "tagged-equation"})
+                    append_formula(element, item["equation"], page_number, image_callback, display=True)
                 elif item["kind"] == "table":
                     element = ET.Element("table", attributes | {"data-cols": str(item["cols"])})
                     for caption_id, caption in enumerate(item["captions"], 1):
                         sub = ET.SubElement(element, "caption", id=f"{id_}-cap{caption_id}")
-                        text_html(sub, caption["block"])
+                        text_html(sub, caption["block"], structured=structured, links=links)
                     for row_id, row in enumerate(item["rows"]):
                         tr = ET.SubElement(element, "tr")
                         for cell in row:
@@ -512,7 +665,7 @@ def extract(pdf: Path, workspace: Path, config: dict, *, materialize: bool,
                     for caption_id, caption in enumerate(item["captions"], 1):
                         caption_key = f"{id_}-cap{caption_id}"
                         sub = ET.SubElement(element, "figcaption", id=caption_key)
-                        text_html(sub, caption["block"])
+                        text_html(sub, caption["block"], structured=structured, links=links)
                         fig["caption_ids"].append(caption_key)
                     if materialize and options["translate_image_labels"] and item["source"] != "scan-page":
                         ET.SubElement(element, "p", id=f"{id_}-labels", **{"class": "image-labels"})
@@ -528,10 +681,11 @@ def extract(pdf: Path, workspace: Path, config: dict, *, materialize: bool,
             record = {"page": page_number, "label": page.get_label() or str(page_number), "chapter": current_chapter,
                       "kind": kind, "columns": 2 if columns else 1, "original_text_blocks": len(blocks),
                       "source_chars": sum(len(block_text(b)) for b in blocks),
-                      "image_objects": len(images), "drawing_paths": len(drawings), "tables": len(tables),
+                      "image_objects": image_count, "drawing_paths": drawing_count, "tables": len(tables),
                       "node_ids": [node["id"] for node in page_nodes], "issues": list(dict.fromkeys(issues)),
                       "blockers": list(dict.fromkeys(blockers))}
             pages.append(record)
             if progress:
                 progress(record)
-    return {"pages": pages, "toc": toc, "nodes": nodes, "figures": figures, "image_seconds": round(cut_seconds, 6)}
+    return {"pages": pages, "toc": toc, "nodes": nodes, "figures": figures, "inline_assets": inline_assets,
+            "image_seconds": round(cut_seconds, 6)}

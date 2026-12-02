@@ -14,6 +14,12 @@ table { border-collapse: collapse; width: 100%; margin: 1.3em 0; }
 th,td { border: 1px solid #a5b2bd; padding: .42em .6em; vertical-align: top; }
 th { background: #edf2f6; }
 .formula { margin-left: 1.65em; }
+.tagged-equation { text-align: center; }
+.source-math { white-space: nowrap; font-family: "Cambria Math", serif; font-style: italic; }
+.source-math-image { max-width: 100%; height: auto; vertical-align: -.12em; }
+.list-item[data-label] { padding-inline-start: 1.7em; text-indent: -1.7em; }
+.list-item[data-label]::before { content: attr(data-label) " "; }
+a { overflow-wrap: anywhere; }
 .draft { padding: .7rem; border: 1px solid #a5581d; }
 @media print { body { max-width: none; margin: 0; } h1,h2,h3 { break-after: avoid; } figure { break-inside: avoid; } }
 </style>

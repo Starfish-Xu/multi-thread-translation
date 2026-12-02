@@ -28,3 +28,10 @@ uv run --python 3.12 --with-requirements "$mttSkill/requirements.txt" --with pyt
 ```
 
 自动测试覆盖双栏与表格读取、源编号、数值与公式检查、并发领取、独立审校、租约到期恢复和 DOCX 核验。要复现样例翻译，从 Codex 运行技能。 [运行方式](../README.md#在-codex-里试一次)
+
+## v1.1 排版回归
+
+- 原书《数据科学原理》PDF 物理第 6、272、279 页用实际 PDF 取样。Word 2024 导出的三页样稿验证了 15 个原文编号、5 个原生公式、3 张复杂公式裁图和 2 个有效链接。两处问题标题的中文均以 Microsoft YaHei Bold 渲染。
+- 同书 30 页的只读抽样中，两种解析模式都识别 7 张表。结构化模式识别 48 个原生公式候选，并让 26 个复杂公式进入保留原图的处理路径。两次计时的中位数为结构化约 23.1 秒、旧路径约 25.2 秒。计时覆盖本地解析。
+- 仓库测试含 1003 页合成 PDF 的导入和拆包，以及队列续跑、独立审校、旧解析开关、图像哈希和 Word 样式等回归案例。全书翻译与语义质量须随实际译文另行核对。
+- 段内对象引用参考 BabelDOC，Word 字体槽参考 python-docx 和 Microsoft 的格式规则，性能验证参考 Fast Anything 的同输入对照方法。 [BabelDOC](https://github.com/funstory-ai/BabelDOC/blob/main/babeldoc/translator/translator.py) · [python-docx](https://github.com/python-openxml/python-docx/blob/master/docs/dev/analysis/features/text/font.rst) · [Fast Anything](https://github.com/EL4CTEO/fast-anything)

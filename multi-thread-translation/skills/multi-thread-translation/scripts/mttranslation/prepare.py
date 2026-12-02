@@ -97,8 +97,11 @@ def prepare(pdf: Path, work: Path, config: dict, *, glossary: Path | None = None
     cache_hit = raw_path.is_file()
     with stage(work, "pdf_parse", cached=cache_hit):
         parsed = read_json(raw_path) if cache_hit else None
-        if parsed and any(not (work / figure["path"]).is_file() for figure in parsed["figures"].values()):
-            parsed = None
+        if parsed:
+            assets = [figure["path"] for figure in parsed["figures"].values()]
+            assets.extend(parsed.get("inline_assets", {}))
+            if any(not (work / asset).is_file() for asset in assets):
+                parsed = None
         if parsed is None:
             cache_hit = False
             parsed = extract(archive, work, config, materialize=True)
@@ -162,6 +165,7 @@ def prepare(pdf: Path, work: Path, config: dict, *, glossary: Path | None = None
     run = {
         "format": FORMAT, "generation": generation, "pdf": relative(work, archive), "pdf_sha256": source_hash,
         "source_name": pdf.name, "pages": parsed["pages"], "toc": parsed["toc"], "figures": parsed["figures"],
+        "inline_assets": parsed.get("inline_assets", {}),
         "tasks": manifest_tasks, "settings": config, "versions": versions, "parse_cached": cache_hit,
         "prepare_seconds": round(time.monotonic() - before, 6),
     }

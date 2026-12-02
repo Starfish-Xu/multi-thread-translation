@@ -155,7 +155,8 @@ def dispatch(args) -> dict:
             raise TranslationError("Native mode uses claim, begin, ingest and the host's real Agent dispatch")
         return asyncio.run(run_queue(queue, backend=selected, concurrency=args.concurrency, fixed=args.fixed, max_jobs=args.max_jobs))
     if cmd == "compile":
-        return compile_book(queue, draft=args.draft, pdf=args.pdf)
+        return compile_book(queue, draft=args.draft, pdf=args.pdf,
+                            output_settings=config["output"] if args.config else None)
     if cmd == "verify":
         return verify_release(queue, args.docx)
     return performance(queue)

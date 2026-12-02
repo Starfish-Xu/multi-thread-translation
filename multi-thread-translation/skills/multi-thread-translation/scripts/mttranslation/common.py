@@ -125,6 +125,8 @@ def settings(work: Path, config: Path | None = None) -> dict[str, Any]:
         raise TranslationError("Invalid PDF render or OCR DPI")
     if pdf["tables"] not in {"auto", "all", "off"} or pdf["ocr"] not in {"auto", "off"}:
         raise TranslationError("Unsupported PDF strategy")
+    if pdf["layout"] not in {"structured", "legacy"}:
+        raise TranslationError("Unsupported PDF layout strategy")
     if content["mode"] not in {"enhanced", "legacy"} or not content["target_language"].strip():
         raise TranslationError("Invalid translation mode or target language")
     return default

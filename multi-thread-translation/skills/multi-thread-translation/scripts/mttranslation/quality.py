@@ -12,7 +12,7 @@ from pathlib import Path
 from lxml import etree as ET
 
 from .common import TranslationError, file_hash, read_json, within
-from .pdf import words
+from .pdf import link_target, words
 
 ENTITY = re.compile(r"&([A-Za-z][A-Za-z0-9]+);")
 VALUE = re.compile(
@@ -144,7 +144,7 @@ def effective_terms(text: str, terms: list[dict]) -> list[dict]:
     return selected
 
 
-def check(source: str, target: str, terms: list[dict]) -> dict:
+def check(source: str, target: str, terms: list[dict], *, allow_legacy_punctuation: bool = False) -> dict:
     try:
         a, b = strict(source), strict(target)
     except TranslationError as error:
@@ -167,7 +167,7 @@ def check(source: str, target: str, terms: list[dict]) -> dict:
     else:
         for orig, translated in zip(aa, bb):
             identifier = orig.get("id")
-            if translated.tag not in LEAF | {"sup", "sub", "br", "strong", "em"}:
+            if translated.tag not in LEAF | {"sup", "sub", "br", "strong", "em", "a", "span"}:
                 if (translated.text or "").strip() or any((c.tail or "").strip() for c in translated):
                     issue(identifier, "structure", "Text outside aligned translatable nodes")
             if orig.tag in {"sup", "sub"} and words(orig).strip() != words(translated).strip():
@@ -175,6 +175,21 @@ def check(source: str, target: str, terms: list[dict]) -> dict:
                 while leaf is not None and not leaf.get("id"):
                     leaf = leaf.getparent()
                 issue(leaf.get("id") if leaf is not None else None, "formula", "Subscript or superscript content changed")
+            if orig.get("class") == "source-math" and words(orig) != words(translated):
+                paragraph = next((parent for parent in orig.iterancestors() if parent.get("id")), None)
+                issue(paragraph.get("id") if paragraph is not None else None, "formula",
+                      f"Formula content changed: {orig.get('data-ref')}")
+            if orig.tag == "a":
+                label = words(orig).strip()
+                uri = orig.get("href", "")
+                if not link_target(uri):
+                    issue(identifier, "link", "Invalid source hyperlink")
+                elif label in {uri, uri.removeprefix("https://").removeprefix("http://")} and label != words(translated).strip():
+                    paragraph = next((parent for parent in orig.iterancestors() if parent.get("id")), None)
+                    issue(paragraph.get("id") if paragraph is not None else None, "link", "Visible source URL changed")
+            if orig.tag in {"strong", "em", "a"} and words(orig).strip() and not words(translated).strip():
+                paragraph = next((parent for parent in orig.iterancestors() if parent.get("id")), None)
+                issue(paragraph.get("id") if paragraph is not None else None, "coverage", "Styled source text became empty")
             if orig.tag not in LEAF or not identifier:
                 continue
             left, right = words(orig).strip(), words(translated).strip()
@@ -182,6 +197,9 @@ def check(source: str, target: str, terms: list[dict]) -> dict:
                 issue(identifier, "coverage", "A source-empty cell gained text")
             if left and not right:
                 issue(identifier, "coverage", "Nonempty source node became empty")
+            elif (not allow_legacy_punctuation and any(char.isalnum() for char in left)
+                  and not any(char.isalnum() for char in right)):
+                issue(identifier, "coverage", "Source wording was reduced to punctuation")
             if orig.get("class") == "image-labels":
                 continue
             if quantities(number_text(orig)) != quantities(number_text(translated)):

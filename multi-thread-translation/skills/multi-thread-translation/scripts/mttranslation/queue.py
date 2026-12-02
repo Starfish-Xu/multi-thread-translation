@@ -91,12 +91,29 @@ class Queue:
             if conn.execute("SELECT 1 FROM tasks WHERE enabled=1 AND status IN ('CLAIMED','RUNNING')").fetchone():
                 raise TranslationError("Active jobs hold leases. Finish or recover them before replacing the manifest.")
             old = {row["id"]: row for row in conn.execute("SELECT * FROM tasks")}
+            generation = conn.execute("SELECT value FROM project WHERE key='generation'").fetchone()
+            previous = self.manifest(conn) if generation else None
+            old_tasks = {}
+            if previous and previous["pdf_sha256"] == manifest["pdf_sha256"] and all(
+                previous["versions"].get(key) == manifest["versions"].get(key) for key in ("target", "mode", "model", "format")
+            ):
+                old_tasks = {item["task_id"]: item for item in previous["tasks"]}
             conn.execute("UPDATE tasks SET enabled=0")
             for new in manifest["tasks"]:
                 id_ = new["task_id"]
                 row = old.get(id_)
                 base = (new["rank"], new["priority"], new["translation_key"], new["review_key"], new["cache_key"])
                 compatible = row is not None and row["translation_key"] == new["translation_key"]
+                old_task = old_tasks.get(id_)
+                unchanged = (
+                    row is not None and row["enabled"] and row["status"] in ACCEPTED and old_task is not None
+                    and all(old_task.get(key) == new.get(key) for key in ("source_hash", "context", "type"))
+                )
+                if unchanged and not compatible and row["artifact"]:
+                    artifact = within(self.work, row["artifact"])
+                    if artifact.is_file() and file_hash(artifact) == row["artifact_sha"]:
+                        check_result = check(verify_source(self.work, new), artifact.read_text(encoding="utf-8"), new["terms"])
+                        compatible = check_result["ok"]
                 valid = False
                 if compatible and row["artifact"]:
                     path = within(self.work, row["artifact"])
@@ -276,6 +293,18 @@ class Queue:
                     paths.append(str(preview))
                     previews.append(page_no)
             request += "\n\n裁图之后的附件是对应的原始整页预览，页码顺序为 " + json_text(previews) + "。用整页确认裁切边缘及图注归属。\n"
+        math_assets = []
+        for image in strict(source).iter("img"):
+            if image.get("class") == "source-math-image":
+                source_path = image.get("src", "")
+                sha = image.get("data-sha256")
+                file = within(self.work, source_path)
+                if not sha or manifest.get("inline_assets", {}).get(source_path) != sha or not file.is_file() or file_hash(file) != sha:
+                    raise TranslationError(f"Missing or damaged formula image: {image.get('data-ref')}")
+                paths.append(str(file))
+                math_assets.append(image.get("data-ref"))
+        if math_assets:
+            request += "\n\n最后一组附件是按以下顺序排列的原公式裁图。" + json_text(math_assets) + "。核对行内或独立位置，保留引用。\n"
         prompt_file = write(path / "task.md", request)
         output_file = self.output_path(job_id, phase)
         contract = {"job_id": job_id, "task_id": task["task_id"], "phase": phase, "deadline": deadline,
